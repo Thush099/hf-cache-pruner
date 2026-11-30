@@ -1,0 +1,102 @@
+# hf-cache-pruner
+
+Scan and prune HuggingFace model cache — reclaim disk space from unused models.
+
+If you use [HuggingFace Transformers](https://github.com/huggingface/transformers), your `~/.cache/huggingface/hub` directory can grow to **hundreds of gigabytes**. Models downloaded for one experiment pile up and never get cleaned. `hf-cache-pruner` finds and removes them safely.
+
+## What it does
+
+- **Scan** — shows total cache size, model count, and access dates
+- **List** — shows every model sorted by size with last-access date
+- **Prune** — deletes models not accessed in N days (with dry-run and confirmation)
+- **Find** — search for a specific model in the cache
+
+## Install
+
+```bash
+pip install hf-cache-pruner
+```
+
+## Usage
+
+### Scan cache
+
+```bash
+hf-cache-pruner scan
+```
+
+```
+Models:   12
+Size:     47.3 GB
+Files:    89
+Accessed: 2026-01-15 → 2026-11-28
+```
+
+### List models sorted by size
+
+```bash
+hf-cache-pruner list
+```
+
+```
+    12.5 GB  2026-11-28  meta-llama/Llama-2-70b-hf
+     8.2 GB  2026-10-15  meta-llama/Llama-2-13b-hf
+     1.8 GB  2026-11-20  bert-base-uncased
+   890 MB   2026-09-01  gpt2
+```
+
+### Find a model
+
+```bash
+hf-cache-pruner find llama
+```
+
+### Prune old models
+
+```bash
+# Dry run first — see what would be deleted
+hf-cache-pruner prune --older-than 90 --dry-run
+
+# Actually delete (with confirmation)
+hf-cache-pruner prune --older-than 90
+
+# Skip confirmation
+hf-cache-pruner prune --older-than 90 --yes
+```
+
+### Use a custom cache directory
+
+```bash
+hf-cache-pruner --cache-dir /path/to/huggingface/hub scan
+```
+
+## Python API
+
+```python
+from hf_cache_pruner import scan_cache
+
+stats = scan_cache()  # defaults to ~/.cache/huggingface/hub
+print(f"{stats.total_models} models, {stats.total_size_human}")
+
+for entry in stats.entries:
+    print(f"  {entry.size_human:>8}  {entry.model_id}")
+```
+
+## Why this matters
+
+- **Disk space** — HF models can be 10–70 GB each; unused ones waste massive storage
+- **SSD health** — reducing cache writes extends SSD lifespan
+- **Cost** — on cloud instances, disk costs money
+- **Safety** — only deletes models not accessed in N days; dry-run mode prevents accidents
+
+## Development
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+pytest -q
+```
+
+## License
+
+MIT
