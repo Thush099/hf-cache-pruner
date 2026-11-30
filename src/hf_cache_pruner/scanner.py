@@ -1,7 +1,6 @@
 """Core cache scanning logic."""
 from __future__ import annotations
 
-import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -49,28 +48,45 @@ class CacheStats:
         return f"{b / 1024:.0f} KB"
 
 
-def _dir_size(path: Path) -> tuple[int, int, float, float]:
-    """Return (size_bytes, file_count, last_accessed, last_modified) for a directory."""
+def _scan_model_dir(path: Path) -> tuple[int, int, float, float, list[str]]:
+    """Return (size_bytes, file_count, last_accessed, last_modified, files) for a model dir.
+
+    Snapshot entries are symlinks into the model's own blobs/ directory, so they
+    are counted as files but contribute no size — following them would charge
+    every blob once per revision that references it.
+    """
     size = 0
     count = 0
     last_acc = 0.0
     last_mod = 0.0
+    files: list[str] = []
     for item in path.rglob("*"):
-        if item.is_file():
-            stat = item.stat()
+        is_link = item.is_symlink()
+        if not is_link and not item.is_file():
+            continue
+        stat = item.lstat()
+        if not is_link:
             size += stat.st_size
-            count += 1
-            last_acc = max(last_acc, stat.st_atime)
-            last_mod = max(last_mod, stat.st_mtime)
-    return size, count, last_acc, last_mod
+        count += 1
+        last_acc = max(last_acc, stat.st_atime)
+        last_mod = max(last_mod, stat.st_mtime)
+        files.append(str(item.relative_to(path)))
+    return size, count, last_acc, last_mod, files
+
+
+def default_cache_dir() -> Path:
+    """Resolve the HF hub cache the same way huggingface_hub does:
+    HF_HUB_CACHE, else HF_HOME/hub, else ~/.cache/huggingface/hub."""
+    if env := os.environ.get("HF_HUB_CACHE"):
+        return Path(env).expanduser()
+    if home := os.environ.get("HF_HOME"):
+        return Path(home).expanduser() / "hub"
+    return Path.home() / ".cache" / "huggingface" / "hub"
 
 
 def scan_cache(cache_dir: str | Path | None = None) -> CacheStats:
     """Scan a HuggingFace cache directory and return statistics."""
-    if cache_dir is None:
-        cache_dir = Path.home() / ".cache" / "huggingface" / "hub"
-    else:
-        cache_dir = Path(cache_dir)
+    cache_dir = Path(cache_dir) if cache_dir is not None else default_cache_dir()
 
     if not cache_dir.exists():
         return CacheStats(total_models=0, total_size_bytes=0, total_files=0,
@@ -81,8 +97,7 @@ def scan_cache(cache_dir: str | Path | None = None) -> CacheStats:
         if not item.is_dir() or not item.name.startswith("models--"):
             continue
         model_id = item.name.replace("models--", "").replace("--", "/")
-        size, count, last_acc, last_mod = _dir_size(item)
-        files = [str(f.relative_to(item)) for f in item.rglob("*") if f.is_file()]
+        size, count, last_acc, last_mod, files = _scan_model_dir(item)
         entries.append(CacheEntry(
             model_id=model_id,
             path=str(item),

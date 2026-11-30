@@ -3,7 +3,7 @@ import os
 import time
 import pytest
 from pathlib import Path
-from hf_cache_pruner import scan_cache, CacheEntry, CacheStats
+from hf_cache_pruner import scan_cache, default_cache_dir, CacheEntry, CacheStats
 
 
 def _make_model_dir(hub: Path, name: str, size: int = 1000) -> Path:
@@ -79,3 +79,56 @@ class TestCacheEntry:
         e = CacheEntry(model_id="test", path="/tmp", size_bytes=5000,
                        file_count=1, last_accessed=0, last_modified=0)
         assert "KB" in e.size_human
+
+
+class TestSymlinkedSnapshots:
+    """Real HF layout: snapshots/<rev>/<file> are symlinks into blobs/ (same bytes)."""
+
+    def _make_model(self, tmp_path, revisions=2):
+        base = tmp_path / "models--org--model"
+        (base / "blobs").mkdir(parents=True)
+        (base / "refs").mkdir(parents=True)
+        (base / "blobs" / "sha1").write_bytes(b"x" * 1000)
+        (base / "refs" / "main").write_text("rev")
+        for i in range(revisions):
+            snap = base / "snapshots" / f"rev{i}"
+            snap.mkdir(parents=True)
+            (snap / "config.json").symlink_to("../../blobs/sha1")
+        return base
+
+    def test_blob_size_counted_once_not_per_revision(self, tmp_path):
+        self._make_model(tmp_path, revisions=2)
+        stats = scan_cache(tmp_path)
+        assert stats.total_size_bytes == 1003  # blob (1000) + refs/main (3), not +1000 per revision
+
+    def test_three_revisions_same_size(self, tmp_path):
+        self._make_model(tmp_path, revisions=3)
+        stats = scan_cache(tmp_path)
+        assert stats.total_size_bytes == 1003
+        assert stats.total_files == 5  # blob, ref, 3 snapshot links
+
+    def test_broken_symlink_does_not_crash(self, tmp_path):
+        base = self._make_model(tmp_path, revisions=1)
+        (base / "snapshots" / "rev0" / "gone").symlink_to("../../blobs/missing")
+        stats = scan_cache(tmp_path)
+        assert stats.total_size_bytes == 1003  # broken link adds a file, no size, no crash
+
+
+class TestDefaultCacheDir:
+    def test_hf_hub_cache_env_wins(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "hub"))
+        monkeypatch.delenv("HF_HOME", raising=False)
+        assert default_cache_dir() == tmp_path / "hub"
+
+    def test_hf_home_fallback(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("HF_HUB_CACHE", raising=False)
+        monkeypatch.setenv("HF_HOME", str(tmp_path))
+        assert default_cache_dir() == tmp_path / "hub"
+
+    def test_scan_uses_env_default(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path))
+        monkeypatch.delenv("HF_HOME", raising=False)
+        base = tmp_path / "models--a--b"
+        (base / "refs").mkdir(parents=True)
+        (base / "refs" / "main").write_text("r")
+        assert scan_cache(None).total_models == 1

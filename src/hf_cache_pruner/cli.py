@@ -15,7 +15,7 @@ def main(argv: list[str] | None = None) -> int:
         description="Scan and prune HuggingFace model cache — reclaim disk space.",
     )
     parser.add_argument("--cache-dir", default=None,
-                        help="Path to HuggingFace cache hub directory (default: ~/.cache/huggingface/hub)")
+                        help="HuggingFace cache hub directory (default: $HF_HUB_CACHE, else $HF_HOME/hub, else ~/.cache/huggingface/hub)")
     sub = parser.add_subparsers(dest="command")
 
     # scan

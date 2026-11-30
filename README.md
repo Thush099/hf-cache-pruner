@@ -7,14 +7,26 @@ If you use [HuggingFace Transformers](https://github.com/huggingface/transformer
 ## What it does
 
 - **Scan** — shows total cache size, model count, and access dates
+  (sizes count each blob once; snapshot symlink entries are not double-charged)
 - **List** — shows every model sorted by size with last-access date
 - **Prune** — deletes models not accessed in N days (with dry-run and confirmation)
 - **Find** — search for a specific model in the cache
 
 ## Install
 
+`hf-cache-pruner` is not published on PyPI yet, so `pip install hf-cache-pruner` will not
+work. Install it from the repository instead:
+
 ```bash
-pip install hf-cache-pruner
+pip install "hf-cache-pruner @ git+https://github.com/Thush099/hf-cache-pruner.git"
+```
+
+Or work from a clone (this is also the development setup):
+
+```bash
+git clone https://github.com/Thush099/hf-cache-pruner.git
+cd hf-cache-pruner
+pip install -e ".[dev]"
 ```
 
 ## Usage
@@ -69,6 +81,10 @@ hf-cache-pruner prune --older-than 90 --yes
 ```bash
 hf-cache-pruner --cache-dir /path/to/huggingface/hub scan
 ```
+
+With no `--cache-dir`, the cache location is resolved the same way
+`huggingface_hub` does: `$HF_HUB_CACHE`, else `$HF_HOME/hub`, else
+`~/.cache/huggingface/hub`.
 
 ## Python API
 
