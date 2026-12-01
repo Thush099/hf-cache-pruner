@@ -6,7 +6,7 @@ import json
 import shutil
 import sys
 from pathlib import Path
-from .scanner import scan_cache
+from .scanner import scan_cache, size_human
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -72,21 +72,25 @@ def main(argv: list[str] | None = None) -> int:
             print("Nothing to prune.")
             return 0
         total = sum(e.size_bytes for e in to_delete)
-        print(f"Found {len(to_delete)} model(s) not accessed in {args.older_than} days ({total / 1024**3:.1f} GB)")
+        print(f"Found {len(to_delete)} model(s) not accessed in {args.older_than} days ({size_human(total)})")
         for e in to_delete:
             print(f"  {e.size_human:>8}  {e.model_id}")
         if args.dry_run:
             print("(dry run — nothing deleted)")
             return 0
         if not args.yes:
-            answer = input("Delete these models? [y/N] ").strip().lower()
+            try:
+                answer = input("Delete these models? [y/N] ").strip().lower()
+            except EOFError:
+                # Piped/CI invocation with no stdin: abort instead of a traceback.
+                answer = ""
             if answer != "y":
                 print("Aborted.")
                 return 0
         for e in to_delete:
             shutil.rmtree(e.path)
             print(f"  Deleted: {e.model_id}")
-        print(f"Freed {total / 1024**3:.1f} GB")
+        print(f"Freed {size_human(total)}")
 
     elif args.command == "find":
         matches = [e for e in stats.entries if args.query.lower() in e.model_id.lower()]

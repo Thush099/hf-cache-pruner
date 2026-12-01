@@ -6,6 +6,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 
+def size_human(num_bytes: int) -> str:
+    """Render a byte count compactly (B/KB/MB/GB)."""
+    if num_bytes >= 1024 ** 3:
+        return f"{num_bytes / 1024 ** 3:.1f} GB"
+    if num_bytes >= 1024 ** 2:
+        return f"{num_bytes / 1024 ** 2:.0f} MB"
+    if num_bytes >= 1024:
+        return f"{num_bytes / 1024:.0f} KB"
+    return f"{num_bytes} B"
+
+
 @dataclass
 class CacheEntry:
     """One model in the HuggingFace cache."""
@@ -19,14 +30,7 @@ class CacheEntry:
 
     @property
     def size_human(self) -> str:
-        b = self.size_bytes
-        if b >= 1024 ** 3:
-            return f"{b / 1024 ** 3:.1f} GB"
-        if b >= 1024 ** 2:
-            return f"{b / 1024 ** 2:.0f} MB"
-        if b >= 1024:
-            return f"{b / 1024:.0f} KB"
-        return f"{b} B"
+        return size_human(self.size_bytes)
 
 
 @dataclass
@@ -40,12 +44,7 @@ class CacheStats:
 
     @property
     def total_size_human(self) -> str:
-        b = self.total_size_bytes
-        if b >= 1024 ** 3:
-            return f"{b / 1024 ** 3:.1f} GB"
-        if b >= 1024 ** 2:
-            return f"{b / 1024 ** 2:.0f} MB"
-        return f"{b / 1024:.0f} KB"
+        return size_human(self.total_size_bytes)
 
 
 def _scan_model_dir(path: Path) -> tuple[int, int, float, float, list[str]]:
@@ -71,6 +70,13 @@ def _scan_model_dir(path: Path) -> tuple[int, int, float, float, list[str]]:
         last_acc = max(last_acc, stat.st_atime)
         last_mod = max(last_mod, stat.st_mtime)
         files.append(str(item.relative_to(path)))
+    if count == 0:
+        # Empty model directory (e.g. an interrupted download). Fall back to the
+        # directory's own timestamps: returning 0.0 would date it 1970-01-01 and
+        # make `prune --older-than N` delete it no matter what N is.
+        stat = path.stat()
+        last_acc = stat.st_atime
+        last_mod = stat.st_mtime
     return size, count, last_acc, last_mod, files
 
 

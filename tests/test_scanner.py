@@ -132,3 +132,45 @@ class TestDefaultCacheDir:
         (base / "refs").mkdir(parents=True)
         (base / "refs" / "main").write_text("r")
         assert scan_cache(None).total_models == 1
+
+
+class TestEmptyModelDirs:
+    """A model directory with no files (interrupted download) must be dated by
+    the directory itself, not epoch 0 — otherwise prune deletes it unconditionally."""
+
+    def test_empty_dir_gets_real_timestamp(self, tmp_path):
+        hub = tmp_path / "hub"
+        hub.mkdir()
+        d = hub / "models--org--broken"
+        d.mkdir()
+        stamp = time.time() - 3600
+        os.utime(d, (stamp, stamp))
+        entry = scan_cache(hub).entries[0]
+        assert entry.file_count == 0
+        assert entry.size_bytes == 0
+        assert entry.last_accessed == pytest.approx(stamp, abs=1)
+        assert entry.last_modified == pytest.approx(stamp, abs=1)
+
+    def test_empty_dir_is_not_reported_as_1970(self, tmp_path):
+        import datetime
+        hub = tmp_path / "hub"
+        hub.mkdir()
+        (hub / "models--org--broken").mkdir()
+        entry = scan_cache(hub).entries[0]
+        assert datetime.datetime.fromtimestamp(entry.last_accessed).year >= 2024
+
+
+class TestSizeHuman:
+    def test_small_total_is_not_rounded_to_zero_kb(self):
+        stats = CacheStats(total_models=1, total_size_bytes=512, total_files=1,
+                           oldest_access=0, newest_access=0)
+        assert stats.total_size_human == "512 B"
+
+    def test_total_size_human_scales(self):
+        def render(n):
+            return CacheStats(total_models=1, total_size_bytes=n, total_files=1,
+                              oldest_access=0, newest_access=0).total_size_human
+        assert render(0) == "0 B"
+        assert render(2048) == "2 KB"
+        assert render(5 * 1024 ** 2) == "5 MB"
+        assert render(int(2.5 * 1024 ** 3)) == "2.5 GB"

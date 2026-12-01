@@ -1,0 +1,118 @@
+"""Tests for the hf-cache-pruner CLI (scan/list/prune/find)."""
+import os
+import time
+import pytest
+from hf_cache_pruner.cli import main
+
+
+def _model_dir(hub, name, age_days=0, size=2000):
+    d = hub / f"models--{name.replace('/', '--')}"
+    d.mkdir(parents=True)
+    f = d / "model.safetensors"
+    f.write_bytes(b"x" * size)
+    if age_days:
+        stamp = time.time() - age_days * 86400
+        os.utime(f, (stamp, stamp))
+        os.utime(d, (stamp, stamp))
+    return d
+
+
+@pytest.fixture()
+def hub(tmp_path):
+    h = tmp_path / "hub"
+    h.mkdir()
+    return h
+
+
+class TestScanAndList:
+    def test_scan_empty_cache(self, hub, capsys):
+        assert main(["--cache-dir", str(hub), "scan"]) == 0
+        out = capsys.readouterr().out
+        assert "Models:   0" in out
+        assert "Accessed:" not in out
+
+    def test_scan_reports_totals(self, hub, capsys):
+        _model_dir(hub, "org/model", size=3000)
+        assert main(["--cache-dir", str(hub), "scan"]) == 0
+        out = capsys.readouterr().out
+        assert "Models:   1" in out
+        assert "Files:    1" in out
+        assert "KB" in out or "B" in out
+
+    def test_list_empty_cache(self, hub, capsys):
+        assert main(["--cache-dir", str(hub), "list"]) == 0
+        assert "Cache is empty." in capsys.readouterr().out
+
+    def test_list_shows_size_and_date(self, hub, capsys):
+        _model_dir(hub, "org/model", age_days=10)
+        assert main(["--cache-dir", str(hub), "list"]) == 0
+        out = capsys.readouterr().out
+        assert "org/model" in out
+        assert "1970" not in out
+
+    def test_no_command_prints_help(self, capsys):
+        assert main([]) == 0
+        assert "usage:" in capsys.readouterr().out
+
+
+class TestPrune:
+    def test_nothing_to_prune_keeps_fresh_models(self, hub, capsys):
+        d = _model_dir(hub, "org/fresh")
+        assert main(["--cache-dir", str(hub), "prune", "--older-than", "30"]) == 0
+        assert "Nothing to prune." in capsys.readouterr().out
+        assert d.exists()
+
+    def test_dry_run_lists_but_does_not_delete(self, hub, capsys):
+        d = _model_dir(hub, "org/old", age_days=90)
+        assert main(["--cache-dir", str(hub), "prune", "--older-than", "30",
+                     "--dry-run"]) == 0
+        out = capsys.readouterr().out
+        assert "Found 1 model(s)" in out
+        assert "dry run" in out
+        assert d.exists()
+
+    def test_yes_deletes_and_reports_freed_in_human_units(self, hub, capsys):
+        d = _model_dir(hub, "org/old", age_days=90, size=3 * 1024 * 1024)
+        assert main(["--cache-dir", str(hub), "prune", "--older-than", "30",
+                     "--yes"]) == 0
+        out = capsys.readouterr().out
+        assert not d.exists()
+        assert "Deleted: org/old" in out
+        assert "Freed 3 MB" in out
+
+    def test_prompt_abort_keeps_models(self, hub, capsys, monkeypatch):
+        d = _model_dir(hub, "org/old", age_days=90)
+        monkeypatch.setattr("builtins.input", lambda _prompt: "n")
+        assert main(["--cache-dir", str(hub), "prune", "--older-than", "30"]) == 0
+        assert "Aborted." in capsys.readouterr().out
+        assert d.exists()
+
+    def test_missing_stdin_aborts_instead_of_traceback(self, hub, capsys, monkeypatch):
+        def no_stdin(_prompt):
+            raise EOFError("EOF when reading a line")
+
+        monkeypatch.setattr("builtins.input", no_stdin)
+        d = _model_dir(hub, "org/old", age_days=90)
+        assert main(["--cache-dir", str(hub), "prune", "--older-than", "30"]) == 0
+        assert "Aborted." in capsys.readouterr().out
+        assert d.exists()
+
+    def test_empty_model_dir_survives_prune(self, hub, capsys):
+        # Regression: an empty model dir used to report epoch 0 and be deleted
+        # even with a large --older-than, whatever its real age.
+        d = hub / "models--org--empty"
+        d.mkdir()
+        assert main(["--cache-dir", str(hub), "prune", "--older-than", "30"]) == 0
+        assert "Nothing to prune." in capsys.readouterr().out
+        assert d.exists()
+
+
+class TestFind:
+    def test_find_match(self, hub, capsys):
+        _model_dir(hub, "bert-base-uncased")
+        assert main(["--cache-dir", str(hub), "find", "BERT"]) == 0
+        assert "bert-base-uncased" in capsys.readouterr().out
+
+    def test_find_miss_exits_1(self, hub, capsys):
+        assert main(["--cache-dir", str(hub), "find", "nope"]) == 1
+        assert "No models matching" in capsys.readouterr().out
