@@ -144,7 +144,7 @@ class TestEmptyModelDirs:
         d = hub / "models--org--broken"
         d.mkdir()
         stamp = time.time() - 3600
-        os.utime(d, (stamp, stamp))
+        os.utime(d, (stamp, stamp))  # reading the dir can bump atime; mtime is stable
         entry = scan_cache(hub).entries[0]
         assert entry.file_count == 0
         assert entry.size_bytes == 0

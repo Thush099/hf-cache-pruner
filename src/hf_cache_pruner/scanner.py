@@ -72,11 +72,10 @@ def _scan_model_dir(path: Path) -> tuple[int, int, float, float, list[str]]:
         files.append(str(item.relative_to(path)))
     if count == 0:
         # Empty model directory (e.g. an interrupted download). Fall back to the
-        # directory's own timestamps: returning 0.0 would date it 1970-01-01 and
-        # make `prune --older-than N` delete it no matter what N is.
-        stat = path.stat()
-        last_acc = stat.st_atime
-        last_mod = stat.st_mtime
+        # directory's own mtime: returning 0.0 would date it 1970-01-01 and make
+        # `prune --older-than N` delete it no matter what N is. Directory atime is
+        # bumped by every scan on relatime mounts, so mtime is the stable choice.
+        last_acc = last_mod = path.stat().st_mtime
     return size, count, last_acc, last_mod, files
 
 
