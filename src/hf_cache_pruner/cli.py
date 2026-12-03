@@ -9,6 +9,14 @@ from pathlib import Path
 from .scanner import scan_cache, size_human
 
 
+def _non_negative_int(value: str) -> int:
+    """A day count: negative ages would select the entire cache for deletion."""
+    number = int(value)
+    if number < 0:
+        raise argparse.ArgumentTypeError("must be zero or greater")
+    return number
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="hf-cache-pruner",
@@ -26,7 +34,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # prune
     prune = sub.add_parser("prune", help="Delete models not accessed in N days")
-    prune.add_argument("--older-than", type=int, required=True,
+    prune.add_argument("--older-than", type=_non_negative_int, required=True,
                        help="Delete models not accessed in N days")
     prune.add_argument("--dry-run", action="store_true",
                        help="Show what would be deleted without deleting")

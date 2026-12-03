@@ -97,6 +97,14 @@ class TestPrune:
         assert "Aborted." in capsys.readouterr().out
         assert d.exists()
 
+    def test_negative_age_rejected_without_deleting(self, hub, capsys):
+        d = _model_dir(hub, "org/old", age_days=90)
+        with pytest.raises(SystemExit) as exc:
+            main(["--cache-dir", str(hub), "prune", "--older-than", "-1", "--yes"])
+        assert exc.value.code == 2
+        assert "must be zero or greater" in capsys.readouterr().err
+        assert d.exists()
+
     def test_empty_model_dir_survives_prune(self, hub, capsys):
         # Regression: an empty model dir used to report epoch 0 and be deleted
         # even with a large --older-than, whatever its real age.

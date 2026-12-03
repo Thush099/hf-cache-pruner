@@ -76,6 +76,9 @@ hf-cache-pruner prune --older-than 90
 hf-cache-pruner prune --older-than 90 --yes
 ```
 
+`--older-than` must be zero or greater; negative values are rejected rather than
+selecting the whole cache for deletion.
+
 Sizes and freed totals always print in human units (`512 B`, `3 MB`, `1.4 GB`),
 and a model directory with no files yet — an interrupted download — is aged by
 the directory itself instead of epoch 0, so it is not pruned regardless of
