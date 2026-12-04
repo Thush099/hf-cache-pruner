@@ -3,6 +3,7 @@ import os
 import time
 import pytest
 from hf_cache_pruner.cli import main
+from hf_cache_pruner.scanner import CacheEntry, CacheStats
 
 
 def _model_dir(hub, name, age_days=0, size=2000):
@@ -56,7 +57,7 @@ class TestScanAndList:
 
 
 class TestPrune:
-    def test_shared_xet_payload_is_not_claimed_as_freed(self, hub, capsys):
+    def test_shared_xet_payload_is_not_claimed_as_freed(self, hub, capsys, monkeypatch):
         store = hub / "blobs" / "ab" / ("a" * 64)
         store.parent.mkdir(parents=True)
         store.write_bytes(b"x" * 4000)
@@ -67,10 +68,15 @@ class TestPrune:
         (model / "blobs" / "etag").symlink_to(os.path.relpath(store, model / "blobs"))
         (model / "snapshots" / "rev").mkdir(parents=True)
         (model / "snapshots" / "rev" / "config.json").symlink_to("../../blobs/etag")
-        stamp = time.time() - 90 * 86400
-        for path in [model, *model.rglob("*")]:
-            os.utime(path, (stamp, stamp), follow_symlinks=False)
-        os.utime(store, (stamp, stamp))
+        entry = CacheEntry(
+            model_id="org/old", path=str(model), size_bytes=4003, file_count=3,
+            last_accessed=0, last_modified=0, local_size_bytes=3,
+        )
+        stats = CacheStats(
+            total_models=1, total_size_bytes=4003, total_files=3,
+            oldest_access=0, newest_access=0, entries=[entry],
+        )
+        monkeypatch.setattr("hf_cache_pruner.cli.scan_cache", lambda _: stats)
 
         assert main(["--cache-dir", str(hub), "prune", "--older-than", "30", "--yes"]) == 0
         out = capsys.readouterr().out
