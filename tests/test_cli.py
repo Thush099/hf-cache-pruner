@@ -56,6 +56,29 @@ class TestScanAndList:
 
 
 class TestPrune:
+    def test_shared_xet_payload_is_not_claimed_as_freed(self, hub, capsys):
+        store = hub / "blobs" / "ab" / ("a" * 64)
+        store.parent.mkdir(parents=True)
+        store.write_bytes(b"x" * 4000)
+        model = hub / "models--org--old"
+        (model / "blobs").mkdir(parents=True)
+        (model / "refs").mkdir(parents=True)
+        (model / "refs" / "main").write_text("rev")
+        (model / "blobs" / "etag").symlink_to(os.path.relpath(store, model / "blobs"))
+        (model / "snapshots" / "rev").mkdir(parents=True)
+        (model / "snapshots" / "rev" / "config.json").symlink_to("../../blobs/etag")
+        stamp = time.time() - 90 * 86400
+        for path in [model, *model.rglob("*")]:
+            os.utime(path, (stamp, stamp), follow_symlinks=False)
+        os.utime(store, (stamp, stamp))
+
+        assert main(["--cache-dir", str(hub), "prune", "--older-than", "30", "--yes"]) == 0
+        out = capsys.readouterr().out
+        assert not model.exists()
+        assert store.exists()
+        assert "Freed 3 B from model directories" in out
+        assert "shared Xet data remains" in out
+
     def test_nothing_to_prune_keeps_fresh_models(self, hub, capsys):
         d = _model_dir(hub, "org/fresh")
         assert main(["--cache-dir", str(hub), "prune", "--older-than", "30"]) == 0

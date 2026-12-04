@@ -6,9 +6,10 @@ If you use [HuggingFace Transformers](https://github.com/huggingface/transformer
 
 ## What it does
 
-- **Scan** — shows total cache size, model count, and access dates
-  (sizes count each blob once; snapshot symlink entries are not double-charged)
-- **List** — shows every model sorted by size with last-access date
+- **Scan** — shows physical size of the model cache, model count, and access dates
+  (each payload is counted once per model, and a shared Xet payload is counted
+  once in the cache total even when several models link to it)
+- **List** — shows every model sorted by logical size with last-access date
 - **Prune** — deletes models not accessed in N days (with dry-run and confirmation)
 - **Find** — search for a specific model in the cache
 
@@ -84,6 +85,16 @@ and a model directory with no files yet — an interrupted download — is aged 
 the directory itself instead of epoch 0. A fresh empty directory is therefore not
 selected by a normal `--older-than`; if the directory itself is older than the
 cutoff, it is eligible for pruning.
+
+On current HuggingFace caches, model `blobs/` entries can be symlinks into a
+cache-wide Xet store. `list` reports each model's logical size, so a shared
+payload appears in every model that links to it. `scan` sums physical files
+reachable from model entries, counting a shared payload once; unreferenced store
+blobs are outside that total. Pruning deletes model directories only: `Freed`
+counts regular-file bytes removed with those directories, while shared Xet data
+is reported separately and left in place because another model may still
+reference it. Run `hf cache prune` afterwards to remove shared blobs with no
+remaining references.
 
 ### Use a custom cache directory
 

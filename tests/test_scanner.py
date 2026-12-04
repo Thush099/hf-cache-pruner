@@ -114,6 +114,74 @@ class TestSymlinkedSnapshots:
         assert stats.total_size_bytes == 1003  # broken link adds a file, no size, no crash
 
 
+class TestSharedXetStore:
+    """Current HF layout: model blobs are links to a cache-wide Xet store."""
+
+    def _shared_model(self, hub, name, etag, store, ref="rev"):
+        model = hub / f"models--{name.replace('/', '--')}"
+        (model / "blobs").mkdir(parents=True)
+        (model / "refs").mkdir(parents=True)
+        (model / "refs" / "main").write_text(ref)
+        (model / "blobs" / etag).symlink_to(os.path.relpath(store, model / "blobs"))
+        snap = model / "snapshots" / "rev"
+        snap.mkdir(parents=True)
+        (snap / "config.json").symlink_to("../../blobs/" + etag)
+        return model
+
+    def test_shared_payload_is_counted_per_model_but_once_in_total(self, tmp_path):
+        hub = tmp_path / "hub"
+        store = hub / "blobs" / "ab" / ("a" * 64)
+        store.parent.mkdir(parents=True)
+        store.write_bytes(b"x" * 4000)
+        self._shared_model(hub, "org/a", "etag-a", store, ref="aaaa")
+        self._shared_model(hub, "org/b", "etag-b", store, ref="bb")
+
+        stats = scan_cache(hub)
+        assert stats.total_models == 2
+        assert stats.total_size_bytes == 4000 + 4 + 2  # shared payload once + two refs
+        sizes = {e.model_id: e.size_bytes for e in stats.entries}
+        assert sizes == {"org/a": 4004, "org/b": 4002}
+
+    def test_local_size_excludes_shared_payload(self, tmp_path):
+        hub = tmp_path / "hub"
+        store = hub / "blobs" / "cd" / ("b" * 64)
+        store.parent.mkdir(parents=True)
+        store.write_bytes(b"x" * 5000)
+        self._shared_model(hub, "org/a", "etag-a", store, ref="rev")
+        entry = scan_cache(hub).entries[0]
+        assert entry.size_bytes == 5003
+        assert entry.local_size_bytes == 3
+
+    def test_shared_payload_atime_keeps_links_young(self, tmp_path):
+        hub = tmp_path / "hub"
+        store = hub / "blobs" / "ef" / ("c" * 64)
+        store.parent.mkdir(parents=True)
+        store.write_bytes(b"x" * 100)
+        self._shared_model(hub, "org/a", "etag-a", store, ref="rev")
+        old = time.time() - 90 * 86400
+        fresh = time.time() - 60
+        model = hub / "models--org--a"
+        for path in [model, *model.rglob("*")]:
+            os.utime(path, (old, old), follow_symlinks=False)
+        os.utime(store, (fresh, fresh))
+        entry = scan_cache(hub).entries[0]
+        assert entry.last_accessed >= fresh - 1
+
+    def test_legacy_local_size_matches_total_size(self, tmp_path):
+        base = tmp_path / "models--org--model"
+        (base / "blobs").mkdir(parents=True)
+        (base / "blobs" / "sha1").write_bytes(b"x" * 1000)
+        entry = scan_cache(tmp_path).entries[0]
+        assert entry.size_bytes == entry.local_size_bytes == 1000
+
+    def test_no_symlink_snapshot_files_are_still_counted(self, tmp_path):
+        snapshot = tmp_path / "models--org--model" / "snapshots" / "rev"
+        snapshot.mkdir(parents=True)
+        (snapshot / "config.json").write_bytes(b"x" * 800)
+        entry = scan_cache(tmp_path).entries[0]
+        assert entry.size_bytes == entry.local_size_bytes == 800
+
+
 class TestDefaultCacheDir:
     def test_hf_hub_cache_env_wins(self, tmp_path, monkeypatch):
         monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "hub"))

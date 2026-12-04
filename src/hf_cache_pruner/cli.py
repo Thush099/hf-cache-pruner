@@ -79,10 +79,14 @@ def main(argv: list[str] | None = None) -> int:
         if not to_delete:
             print("Nothing to prune.")
             return 0
-        total = sum(e.size_bytes for e in to_delete)
-        print(f"Found {len(to_delete)} model(s) not accessed in {args.older_than} days ({size_human(total)})")
+        logical_total = sum(e.size_bytes for e in to_delete)
+        local_total = sum(e.local_size_bytes for e in to_delete)
+        shared_total = logical_total - local_total
+        print(f"Found {len(to_delete)} model(s) not accessed in {args.older_than} days ({size_human(logical_total)})")
         for e in to_delete:
             print(f"  {e.size_human:>8}  {e.model_id}")
+        if shared_total > 0:
+            print(f"  ({size_human(shared_total)} is shared Xet data and is not freed by deleting a model directory)")
         if args.dry_run:
             print("(dry run — nothing deleted)")
             return 0
@@ -98,7 +102,9 @@ def main(argv: list[str] | None = None) -> int:
         for e in to_delete:
             shutil.rmtree(e.path)
             print(f"  Deleted: {e.model_id}")
-        print(f"Freed {size_human(total)}")
+        print(f"Freed {size_human(local_total)} from model directories")
+        if shared_total > 0:
+            print(f"{size_human(shared_total)} of shared Xet data remains; run `hf cache prune` to reclaim unreferenced shared blobs.")
 
     elif args.command == "find":
         matches = [e for e in stats.entries if args.query.lower() in e.model_id.lower()]

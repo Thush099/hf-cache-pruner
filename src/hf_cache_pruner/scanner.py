@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from stat import S_ISREG
 
 
 def size_human(num_bytes: int) -> str:
@@ -27,6 +28,9 @@ class CacheEntry:
     last_accessed: float  # Unix timestamp
     last_modified: float
     files: list = field(default_factory=list)
+    # Bytes that deleting this model directory actually removes. With shared
+    # Xet blobs this is smaller than size_bytes; the shared payload stays.
+    local_size_bytes: int = 0
 
     @property
     def size_human(self) -> str:
@@ -47,14 +51,28 @@ class CacheStats:
         return size_human(self.total_size_bytes)
 
 
-def _scan_model_dir(path: Path) -> tuple[int, int, float, float, list[str]]:
-    """Return (size_bytes, file_count, last_accessed, last_modified, files) for a model dir.
+@dataclass
+class _ModelScan:
+    size_bytes: int
+    local_size_bytes: int
+    file_count: int
+    last_accessed: float
+    last_modified: float
+    files: list
+    payload_sizes: dict  # (st_dev, st_ino) -> size, deduplicated inside the model
 
-    Snapshot entries are symlinks into the model's own blobs/ directory, so they
-    are counted as files but contribute no size — following them would charge
-    every blob once per revision that references it.
+
+def _scan_model_dir(path: Path) -> _ModelScan:
+    """Measure one model directory without charging a payload twice.
+
+    A legacy cache has real files in `blobs/` and snapshot symlinks pointing at
+    them. A shared Xet cache has symlinks in `blobs/` pointing at
+    `<cache>/blobs/<prefix>/<hash>`, and snapshot symlinks pointing at those.
+    Count every resolved payload once per model, while `local_size_bytes` only
+    covers regular files that removing this model directory actually frees.
     """
-    size = 0
+    payload_sizes: dict[tuple[int, int], int] = {}
+    local_sizes: dict[tuple[int, int], int] = {}
     count = 0
     last_acc = 0.0
     last_mod = 0.0
@@ -64,19 +82,42 @@ def _scan_model_dir(path: Path) -> tuple[int, int, float, float, list[str]]:
         if not is_link and not item.is_file():
             continue
         stat = item.lstat()
-        if not is_link:
-            size += stat.st_size
         count += 1
         last_acc = max(last_acc, stat.st_atime)
         last_mod = max(last_mod, stat.st_mtime)
         files.append(str(item.relative_to(path)))
+        if is_link:
+            try:
+                target_stat = item.stat()
+            except OSError:
+                continue  # broken or cyclic symlink: still a file entry, no payload
+            if not S_ISREG(target_stat.st_mode):
+                continue
+            # Follow the payload's atime: reading a snapshot symlink updates the
+            # blob, not the link, so link-only ages would look untouched and make
+            # prune unsafe for shared Xet caches.
+            last_acc = max(last_acc, target_stat.st_atime)
+            key = (target_stat.st_dev, target_stat.st_ino)
+            payload_sizes.setdefault(key, target_stat.st_size)
+        else:
+            key = (stat.st_dev, stat.st_ino)
+            payload_sizes.setdefault(key, stat.st_size)
+            local_sizes.setdefault(key, stat.st_size)
     if count == 0:
         # Empty model directory (e.g. an interrupted download). Fall back to the
         # directory's own mtime: returning 0.0 would date it 1970-01-01 and make
         # `prune --older-than N` delete it no matter what N is. Directory atime is
         # bumped by every scan on relatime mounts, so mtime is the stable choice.
         last_acc = last_mod = path.stat().st_mtime
-    return size, count, last_acc, last_mod, files
+    return _ModelScan(
+        size_bytes=sum(payload_sizes.values()),
+        local_size_bytes=sum(local_sizes.values()),
+        file_count=count,
+        last_accessed=last_acc,
+        last_modified=last_mod,
+        files=files,
+        payload_sizes=payload_sizes,
+    )
 
 
 def default_cache_dir() -> Path:
@@ -98,23 +139,28 @@ def scan_cache(cache_dir: str | Path | None = None) -> CacheStats:
                          oldest_access=0, newest_access=0, entries=[])
 
     entries = []
+    physical: dict[tuple[int, int], int] = {}
     for item in sorted(cache_dir.iterdir()):
         if not item.is_dir() or not item.name.startswith("models--"):
             continue
         model_id = item.name.replace("models--", "").replace("--", "/")
-        size, count, last_acc, last_mod, files = _scan_model_dir(item)
+        scan = _scan_model_dir(item)
+        physical.update(scan.payload_sizes)
         entries.append(CacheEntry(
             model_id=model_id,
             path=str(item),
-            size_bytes=size,
-            file_count=count,
-            last_accessed=last_acc,
-            last_modified=last_mod,
-            files=files,
+            size_bytes=scan.size_bytes,
+            file_count=scan.file_count,
+            last_accessed=scan.last_accessed,
+            last_modified=scan.last_modified,
+            files=scan.files,
+            local_size_bytes=scan.local_size_bytes,
         ))
 
     entries.sort(key=lambda e: e.size_bytes, reverse=True)
-    total_size = sum(e.size_bytes for e in entries)
+    # Cache-wide size is physical: shared Xet payloads count once, not once per
+    # model that links to them. Per-model sizes stay logical (see README).
+    total_size = sum(physical.values())
     total_files = sum(e.file_count for e in entries)
     oldest = min((e.last_accessed for e in entries), default=0)
     newest = max((e.last_accessed for e in entries), default=0)
