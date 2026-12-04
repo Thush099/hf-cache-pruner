@@ -105,13 +105,25 @@ class TestPrune:
         assert "must be zero or greater" in capsys.readouterr().err
         assert d.exists()
 
-    def test_empty_model_dir_survives_prune(self, hub, capsys):
+    def test_fresh_empty_model_dir_survives_prune(self, hub, capsys):
         # Regression: an empty model dir used to report epoch 0 and be deleted
         # even with a large --older-than, whatever its real age.
         d = hub / "models--org--empty"
         d.mkdir()
         assert main(["--cache-dir", str(hub), "prune", "--older-than", "30"]) == 0
         assert "Nothing to prune." in capsys.readouterr().out
+        assert d.exists()
+
+    def test_old_empty_model_dir_is_eligible_for_pruning(self, hub, capsys):
+        d = hub / "models--org--empty"
+        d.mkdir()
+        stamp = time.time() - 90 * 86400
+        os.utime(d, (stamp, stamp))  # age the directory itself, not a file
+        assert main(["--cache-dir", str(hub), "prune", "--older-than", "30",
+                     "--dry-run"]) == 0
+        out = capsys.readouterr().out
+        assert "Found 1 model(s)" in out
+        assert "org/empty" in out
         assert d.exists()
 
 
