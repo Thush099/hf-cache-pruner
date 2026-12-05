@@ -31,6 +31,10 @@ class CacheEntry:
     # Bytes that deleting this model directory actually removes. With shared
     # Xet blobs this is smaller than size_bytes; the shared payload stays.
     local_size_bytes: int = 0
+    # Resolved (st_dev, st_ino) -> size for every payload reachable from this
+    # model. Kept so prune output can count shared payloads once across models.
+    # None means the caller supplied an entry without scanner data.
+    payload_sizes: dict | None = field(default=None, repr=False, compare=False)
 
     @property
     def size_human(self) -> str:
@@ -164,6 +168,7 @@ def scan_cache(cache_dir: str | Path | None = None) -> CacheStats:
             last_modified=scan.last_modified,
             files=scan.files,
             local_size_bytes=scan.local_size_bytes,
+            payload_sizes=scan.payload_sizes,
         ))
 
     entries.sort(key=lambda e: e.size_bytes, reverse=True)

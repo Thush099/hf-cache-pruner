@@ -81,7 +81,22 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         logical_total = sum(e.size_bytes for e in to_delete)
         local_total = sum(e.local_size_bytes for e in to_delete)
-        shared_total = logical_total - local_total
+        selected_payloads: dict = {}
+        unknown_payload_data = False
+        for e in to_delete:
+            payload_sizes = getattr(e, "payload_sizes", None)
+            if payload_sizes is None:
+                unknown_payload_data = True
+            else:
+                selected_payloads.update(payload_sizes)
+        if unknown_payload_data:
+            # Backwards-compatible fallback for entries supplied without
+            # scanner metadata (e.g. by API callers).
+            shared_total = logical_total - local_total
+        else:
+            # A shared Xet payload may be linked from several selected models.
+            # Deduplicate it before reporting what remains after their removal.
+            shared_total = max(0, sum(selected_payloads.values()) - local_total)
         print(f"Found {len(to_delete)} model(s) not accessed in {args.older_than} days ({size_human(logical_total)})")
         for e in to_delete:
             print(f"  {e.size_human:>8}  {e.model_id}")

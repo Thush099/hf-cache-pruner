@@ -92,9 +92,9 @@ payload appears in every model that links to it. `scan` sums physical files
 reachable from model entries, counting a shared payload once; unreferenced store
 blobs are outside that total. Pruning deletes model directories only: `Freed`
 counts regular-file bytes removed with those directories, while shared Xet data
-is reported separately and left in place because another model may still
-reference it. Run `hf cache prune` afterwards to remove shared blobs with no
-remaining references.
+referenced by the selected models is reported once (not once per linked model)
+and left in place because another model may still reference it. Run
+`hf cache prune` afterwards to remove shared blobs with no remaining references.
 
 ### Use a custom cache directory
 

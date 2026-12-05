@@ -18,6 +18,21 @@ def _model_dir(hub, name, age_days=0, size=2000):
     return d
 
 
+def _shared_model(hub, name, store, age_days=90):
+    model = hub / f"models--{name.replace('/', '--')}"
+    (model / "blobs").mkdir(parents=True)
+    (model / "refs").mkdir(parents=True)
+    (model / "refs" / "main").write_text("rev")
+    (model / "blobs" / "etag").symlink_to(os.path.relpath(store, model / "blobs"))
+    snapshot = model / "snapshots" / "rev"
+    snapshot.mkdir(parents=True)
+    (snapshot / "config.json").symlink_to("../../blobs/etag")
+    stamp = time.time() - age_days * 86400
+    for path in [model, *model.rglob("*")]:
+        os.utime(path, (stamp, stamp), follow_symlinks=False)
+    return model
+
+
 @pytest.fixture()
 def hub(tmp_path):
     h = tmp_path / "hub"
@@ -84,6 +99,22 @@ class TestPrune:
         assert store.exists()
         assert "Freed 3 B from model directories" in out
         assert "shared Xet data remains" in out
+
+    def test_shared_payload_is_counted_once_in_prune_report(self, hub, capsys):
+        store = hub / "blobs" / "ab" / ("a" * 64)
+        store.parent.mkdir(parents=True)
+        store.write_bytes(b"x" * 4000)
+        old = time.time() - 90 * 86400
+        os.utime(store, (old, old))
+        _shared_model(hub, "org/a", store, age_days=90)
+        _shared_model(hub, "org/b", store, age_days=80)
+
+        assert main(["--cache-dir", str(hub), "prune", "--older-than", "30",
+                     "--dry-run"]) == 0
+        out = capsys.readouterr().out
+        assert "Found 2 model(s)" in out
+        assert "4 KB is shared Xet data" in out
+        assert "8 KB is shared Xet data" not in out
 
     def test_nothing_to_prune_keeps_fresh_models(self, hub, capsys):
         d = _model_dir(hub, "org/fresh")
