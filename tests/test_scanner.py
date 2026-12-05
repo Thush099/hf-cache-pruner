@@ -68,6 +68,13 @@ class TestScanCache:
         stats = scan_cache(hub)
         assert stats.entries[0].model_id == "meta-llama/Llama-2-7b"
 
+    def test_model_name_with_double_hyphen_is_preserved(self, tmp_path):
+        hub = tmp_path / "hub"
+        hub.mkdir()
+        _make_model_dir(hub, "org/model--v2")
+        stats = scan_cache(hub)
+        assert stats.entries[0].model_id == "org/model--v2"
+
 
 class TestCacheEntry:
     def test_size_human_gb(self):
@@ -186,16 +193,43 @@ class TestDefaultCacheDir:
     def test_hf_hub_cache_env_wins(self, tmp_path, monkeypatch):
         monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "hub"))
         monkeypatch.delenv("HF_HOME", raising=False)
+        monkeypatch.delenv("HUGGINGFACE_HUB_CACHE", raising=False)
+        monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
         assert default_cache_dir() == tmp_path / "hub"
+
+    def test_legacy_huggingface_hub_cache_fallback(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("HF_HUB_CACHE", raising=False)
+        monkeypatch.delenv("HF_HOME", raising=False)
+        monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+        monkeypatch.setenv("HUGGINGFACE_HUB_CACHE", str(tmp_path / "legacy"))
+        assert default_cache_dir() == tmp_path / "legacy"
+
+    def test_legacy_cache_beats_hf_home(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("HF_HUB_CACHE", raising=False)
+        monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+        monkeypatch.setenv("HUGGINGFACE_HUB_CACHE", str(tmp_path / "legacy"))
+        monkeypatch.setenv("HF_HOME", str(tmp_path / "home"))
+        assert default_cache_dir() == tmp_path / "legacy"
 
     def test_hf_home_fallback(self, tmp_path, monkeypatch):
         monkeypatch.delenv("HF_HUB_CACHE", raising=False)
+        monkeypatch.delenv("HUGGINGFACE_HUB_CACHE", raising=False)
+        monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
         monkeypatch.setenv("HF_HOME", str(tmp_path))
         assert default_cache_dir() == tmp_path / "hub"
+
+    def test_xdg_cache_home_fallback(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("HF_HUB_CACHE", raising=False)
+        monkeypatch.delenv("HUGGINGFACE_HUB_CACHE", raising=False)
+        monkeypatch.delenv("HF_HOME", raising=False)
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+        assert default_cache_dir() == tmp_path / "huggingface" / "hub"
 
     def test_scan_uses_env_default(self, tmp_path, monkeypatch):
         monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path))
         monkeypatch.delenv("HF_HOME", raising=False)
+        monkeypatch.delenv("HUGGINGFACE_HUB_CACHE", raising=False)
+        monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
         base = tmp_path / "models--a--b"
         (base / "refs").mkdir(parents=True)
         (base / "refs" / "main").write_text("r")

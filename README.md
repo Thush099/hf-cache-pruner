@@ -103,7 +103,8 @@ hf-cache-pruner --cache-dir /path/to/huggingface/hub scan
 ```
 
 With no `--cache-dir`, the cache location is resolved the same way
-`huggingface_hub` does: `$HF_HUB_CACHE`, else `$HF_HOME/hub`, else
+`huggingface_hub` does: `$HF_HUB_CACHE`, else `$HUGGINGFACE_HUB_CACHE`, else
+`$HF_HOME/hub`, else `$XDG_CACHE_HOME/huggingface/hub`, else
 `~/.cache/huggingface/hub`.
 
 ## Python API

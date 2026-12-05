@@ -120,13 +120,22 @@ def _scan_model_dir(path: Path) -> _ModelScan:
     )
 
 
+def _expand_path(value: str) -> Path:
+    return Path(os.path.expandvars(os.path.expanduser(value)))
+
+
 def default_cache_dir() -> Path:
     """Resolve the HF hub cache the same way huggingface_hub does:
-    HF_HUB_CACHE, else HF_HOME/hub, else ~/.cache/huggingface/hub."""
+    HF_HUB_CACHE, else HUGGINGFACE_HUB_CACHE, else HF_HOME/hub, else
+    XDG_CACHE_HOME/huggingface/hub, else ~/.cache/huggingface/hub."""
     if env := os.environ.get("HF_HUB_CACHE"):
-        return Path(env).expanduser()
+        return _expand_path(env)
+    if env := os.environ.get("HUGGINGFACE_HUB_CACHE"):
+        return _expand_path(env)
     if home := os.environ.get("HF_HOME"):
-        return Path(home).expanduser() / "hub"
+        return _expand_path(home) / "hub"
+    if xdg := os.environ.get("XDG_CACHE_HOME"):
+        return _expand_path(xdg) / "huggingface" / "hub"
     return Path.home() / ".cache" / "huggingface" / "hub"
 
 
@@ -143,7 +152,7 @@ def scan_cache(cache_dir: str | Path | None = None) -> CacheStats:
     for item in sorted(cache_dir.iterdir()):
         if not item.is_dir() or not item.name.startswith("models--"):
             continue
-        model_id = item.name.replace("models--", "").replace("--", "/")
+        model_id = item.name.removeprefix("models--").replace("--", "/", 1)
         scan = _scan_model_dir(item)
         physical.update(scan.payload_sizes)
         entries.append(CacheEntry(
