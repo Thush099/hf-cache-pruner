@@ -4,13 +4,13 @@ version = "0.1.0"
 description = "Scan and prune HuggingFace model cache — reclaim disk space from unused models."
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = []
 keywords = ["huggingface", "transformers", "cache", "disk-space", "prune", "cleanup"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
     "Topic :: System :: Filesystems",
 ]
@@ -19,7 +19,7 @@ classifiers = [
 hf-cache-pruner = "hf_cache_pruner.cli:main"
 
 [build-system]
-requires = ["setuptools>=61.0"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
