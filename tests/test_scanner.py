@@ -61,6 +61,17 @@ class TestScanCache:
         stats = scan_cache(hub)
         assert stats.total_models == 0
 
+    def test_ignores_symlinked_model_dirs(self, tmp_path):
+        hub = tmp_path / "hub"
+        hub.mkdir()
+        external = tmp_path / "external"
+        external.mkdir()
+        (external / "model.safetensors").write_bytes(b"x" * 5000)
+        (hub / "models--org--linked").symlink_to(external, target_is_directory=True)
+        stats = scan_cache(hub)
+        assert stats.total_models == 0
+        assert stats.total_size_bytes == 0
+
     def test_model_id_parsing(self, tmp_path):
         hub = tmp_path / "hub"
         hub.mkdir()

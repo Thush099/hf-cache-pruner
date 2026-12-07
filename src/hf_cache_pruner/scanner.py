@@ -154,7 +154,13 @@ def scan_cache(cache_dir: str | Path | None = None) -> CacheStats:
     entries = []
     physical: dict[tuple[int, int], int] = {}
     for item in sorted(cache_dir.iterdir()):
-        if not item.is_dir() or not item.name.startswith("models--"):
+        # Never follow a symlinked model directory: it may point outside the
+        # cache, and shutil.rmtree() refuses to delete symlinks anyway.
+        if (
+            item.is_symlink()
+            or not item.is_dir()
+            or not item.name.startswith("models--")
+        ):
             continue
         model_id = item.name.removeprefix("models--").replace("--", "/", 1)
         scan = _scan_model_dir(item)

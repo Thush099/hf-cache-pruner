@@ -86,6 +86,9 @@ the directory itself instead of epoch 0. A fresh empty directory is therefore no
 selected by a normal `--older-than`; if the directory itself is older than the
 cutoff, it is eligible for pruning.
 
+Symlinked model directories are ignored rather than followed, so pruning cannot
+escape the cache through a link.
+
 On current HuggingFace caches, model `blobs/` entries can be symlinks into a
 cache-wide Xet store. `list` reports each model's logical size, so a shared
 payload appears in every model that links to it. `scan` sums physical files

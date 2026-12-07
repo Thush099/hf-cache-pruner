@@ -186,6 +186,20 @@ class TestPrune:
         assert "org/empty" in out
         assert d.exists()
 
+    def test_symlinked_model_dir_is_not_pruned(self, hub, tmp_path, capsys):
+        external = tmp_path / "external"
+        external.mkdir()
+        payload = external / "model.safetensors"
+        payload.write_bytes(b"x" * 2000)
+        link = hub / "models--org--linked"
+        link.symlink_to(external, target_is_directory=True)
+
+        assert main(["--cache-dir", str(hub), "prune", "--older-than", "0",
+                     "--yes"]) == 0
+        assert "Nothing to prune." in capsys.readouterr().out
+        assert link.is_symlink()
+        assert payload.exists()
+
 
 class TestFind:
     def test_find_match(self, hub, capsys):
