@@ -1,7 +1,10 @@
 """Tests for the hf-cache-pruner CLI (scan/list/prune/find)."""
 import os
 import time
+from pathlib import Path
+
 import pytest
+
 from hf_cache_pruner.cli import main
 from hf_cache_pruner.scanner import CacheEntry, CacheStats
 
@@ -215,21 +218,32 @@ class TestFind:
         assert "No models matching" in capsys.readouterr().out
 
 
-def _age_tree(root, age_days):
-    """Backdate a tree and, for symlinks, the payload they resolve to.
+def _age_link_targets(root, age_days):
+    """Backdate payloads the links under `root` resolve to, links included.
 
-    The scanner follows a linked payload's age (a read bumps the blob, not the
-    link), so a "90-day-old" model means the store blob is old too.
+    A model that just stopped using a blob leaves both the link and the blob
+    untouched at their real ages, so this reproduces "nobody touched it".
     """
-    import pathlib
     stamp = time.time() - age_days * 86400
-    for path in [root, *pathlib.Path(root).rglob("*")]:
-        os.utime(path, (stamp, stamp), follow_symlinks=False)
+    for path in Path(root).rglob("*"):
         if path.is_symlink():
             try:
                 os.utime(path, (stamp, stamp))  # follow: the payload itself
             except OSError:
                 pass
+
+
+def _age_tree(root, age_days):
+    """Backdate a model directory, but not the payloads its links resolve to.
+
+    Reading through a snapshot link updates the blob's atime while the link keeps
+    its own, which is how the scanner tells how recently a shared payload was
+    used. Backdating the links therefore still leaves a model looking fresh
+    whenever it shares a payload with a recently used one.
+    """
+    stamp = time.time() - age_days * 86400
+    for path in [root, *Path(root).rglob("*")]:
+        os.utime(path, (stamp, stamp), follow_symlinks=False)
 
 
 def _store_blob(hub, size=4096, age_days=0):
@@ -255,6 +269,8 @@ def _model_linking(hub, name, blob, age_days=0):
     (snapshot / "config.json").symlink_to("../../blobs/etag")
     if age_days:
         _age_tree(model, age_days)
+        # Unused by definition: this model is the only one linking the payload.
+        _age_link_targets(model, age_days)
     return model
 
 
