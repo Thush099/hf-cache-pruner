@@ -218,28 +218,12 @@ class TestFind:
         assert "No models matching" in capsys.readouterr().out
 
 
-def _age_link_targets(root, age_days):
-    """Backdate payloads the links under `root` resolve to, links included.
-
-    A model that just stopped using a blob leaves both the link and the blob
-    untouched at their real ages, so this reproduces "nobody touched it".
-    """
-    stamp = time.time() - age_days * 86400
-    for path in Path(root).rglob("*"):
-        if path.is_symlink():
-            try:
-                os.utime(path, (stamp, stamp))  # follow: the payload itself
-            except OSError:
-                pass
-
-
 def _age_tree(root, age_days):
-    """Backdate a model directory, but not the payloads its links resolve to.
+    """Backdate a model directory without touching the payloads its links point at.
 
-    Reading through a snapshot link updates the blob's atime while the link keeps
-    its own, which is how the scanner tells how recently a shared payload was
-    used. Backdating the links therefore still leaves a model looking fresh
-    whenever it shares a payload with a recently used one.
+    The store blob is aged separately: reading through a snapshot link bumps the
+    blob's atime while the link keeps its own, so the two are independent, and
+    symlink timestamp handling differs between platforms.
     """
     stamp = time.time() - age_days * 86400
     for path in [root, *Path(root).rglob("*")]:
@@ -247,7 +231,7 @@ def _age_tree(root, age_days):
 
 
 def _store_blob(hub, size=4096, age_days=0):
-    """A cache-wide Xet payload, the layout `hf cache prune` manages."""
+    """A cache-wide Xet payload that no model entry accounts for."""
     blob = hub / "blobs" / "ab" / ("a" * 64)
     blob.parent.mkdir(parents=True, exist_ok=True)
     blob.write_bytes(b"x" * size)
@@ -269,8 +253,6 @@ def _model_linking(hub, name, blob, age_days=0):
     (snapshot / "config.json").symlink_to("../../blobs/etag")
     if age_days:
         _age_tree(model, age_days)
-        # Unused by definition: this model is the only one linking the payload.
-        _age_link_targets(model, age_days)
     return model
 
 
@@ -280,7 +262,7 @@ class TestSharedStoreReclaim:
     which reclaims a dead payload on a schedule of its own -- never here."""
 
     def test_pruning_the_last_model_reclaims_its_store_blob(self, hub, capsys):
-        blob = _store_blob(hub)
+        blob = _store_blob(hub, age_days=90)
         _model_linking(hub, "org/old", blob, age_days=90)
         assert main(["--cache-dir", str(hub), "prune", "--older-than", "30", "--yes"]) == 0
         out = capsys.readouterr().out
@@ -289,7 +271,7 @@ class TestSharedStoreReclaim:
         assert "hf cache prune" not in out
 
     def test_store_blob_linked_by_a_kept_model_survives(self, hub, capsys):
-        blob = _store_blob(hub)
+        blob = _store_blob(hub, age_days=90)   # last read long ago ...
         _model_linking(hub, "org/old", blob, age_days=90)
         kept = _model_linking(hub, "org/keep", blob)
         assert main(["--cache-dir", str(hub), "prune", "--older-than", "30", "--yes"]) == 0
@@ -310,7 +292,7 @@ class TestSharedStoreReclaim:
         assert kept.exists()
 
     def test_dry_run_lists_store_blob_without_deleting_it(self, hub, capsys):
-        blob = _store_blob(hub)
+        blob = _store_blob(hub, age_days=90)
         model = _model_linking(hub, "org/old", blob, age_days=90)
         assert main(["--cache-dir", str(hub), "prune", "--older-than", "30", "--dry-run"]) == 0
         out = capsys.readouterr().out
