@@ -42,6 +42,22 @@ class CacheEntry:
 
 
 @dataclass
+class SharedPayload:
+    """A file in the cache-wide `<cache>/blobs` store that no model references.
+
+    Shared Xet blobs live outside `models--*`, so no model entry ages them and
+    `prune --older-than` never selects them; the CLI reports these instead.
+    """
+    size_bytes: int
+    last_modified: float
+    path: str
+
+    @property
+    def size_human(self) -> str:
+        return size_human(self.size_bytes)
+
+
+@dataclass
 class CacheStats:
     total_models: int
     total_size_bytes: int

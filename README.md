@@ -92,12 +92,16 @@ escape the cache through a link.
 On current HuggingFace caches, model `blobs/` entries can be symlinks into a
 cache-wide Xet store. `list` reports each model's logical size, so a shared
 payload appears in every model that links to it. `scan` sums physical files
-reachable from model entries, counting a shared payload once; unreferenced store
-blobs are outside that total. Pruning deletes model directories only: `Freed`
-counts regular-file bytes removed with those directories, while shared Xet data
-referenced by the selected models is reported once (not once per linked model)
-and left in place because another model may still reference it. Run
-`hf cache prune` afterwards to remove shared blobs with no remaining references.
+reachable from model entries, counting a shared payload once; unlinked store
+blobs are outside that total, and `scan` names them under `Unreferenced`.
+
+Pruning deletes model directories, and then the store blobs no remaining model
+links to — a payload is reclaimed in full once nothing references it, not only
+when it is old enough, because `hf cache prune` decides when a dead payload
+expires on a timer of its own rather than in answer to this command. `Freed`
+counts regular-file bytes removed with those directories, plus the blobs that
+reclaim frees. Shared Xet data a kept model still links is reported once (not
+once per linked model) and left in place.
 
 ### Use a custom cache directory
 

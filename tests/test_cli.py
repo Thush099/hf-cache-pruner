@@ -72,7 +72,7 @@ class TestScanAndList:
 
 
 class TestPrune:
-    def test_shared_xet_payload_is_not_claimed_as_freed(self, hub, capsys, monkeypatch):
+    def test_unreferenced_shared_payload_is_reclaimed_and_not_claimed_as_freed(self, hub, capsys, monkeypatch):
         store = hub / "blobs" / "ab" / ("a" * 64)
         store.parent.mkdir(parents=True)
         store.write_bytes(b"x" * 4000)
@@ -96,9 +96,12 @@ class TestPrune:
         assert main(["--cache-dir", str(hub), "prune", "--older-than", "30", "--yes"]) == 0
         out = capsys.readouterr().out
         assert not model.exists()
-        assert store.exists()
+        # Nothing references the store payload anymore, so it is reclaimed
+        # instead of being left behind with advice that reclaims nothing.
+        assert not store.exists()
         assert "Freed 3 B from model directories" in out
-        assert "shared Xet data remains" in out
+        assert "Freed 4 KB from 1 unreferenced shared blob(s)" in out
+        assert "run `hf cache prune`" not in out
 
     def test_shared_payload_is_counted_once_in_prune_report(self, hub, capsys):
         store = hub / "blobs" / "ab" / ("a" * 64)
@@ -210,3 +213,111 @@ class TestFind:
     def test_find_miss_exits_1(self, hub, capsys):
         assert main(["--cache-dir", str(hub), "find", "nope"]) == 1
         assert "No models matching" in capsys.readouterr().out
+
+
+def _age_tree(root, age_days):
+    """Backdate a tree and, for symlinks, the payload they resolve to.
+
+    The scanner follows a linked payload's age (a read bumps the blob, not the
+    link), so a "90-day-old" model means the store blob is old too.
+    """
+    import pathlib
+    stamp = time.time() - age_days * 86400
+    for path in [root, *pathlib.Path(root).rglob("*")]:
+        os.utime(path, (stamp, stamp), follow_symlinks=False)
+        if path.is_symlink():
+            try:
+                os.utime(path, (stamp, stamp))  # follow: the payload itself
+            except OSError:
+                pass
+
+
+def _store_blob(hub, size=4096, age_days=0):
+    """A cache-wide Xet payload, the layout `hf cache prune` manages."""
+    blob = hub / "blobs" / "ab" / ("a" * 64)
+    blob.parent.mkdir(parents=True, exist_ok=True)
+    blob.write_bytes(b"x" * size)
+    if age_days:
+        stamp = time.time() - age_days * 86400
+        os.utime(blob, (stamp, stamp))
+    return blob
+
+
+def _model_linking(hub, name, blob, age_days=0):
+    """A model whose snapshot files resolve to a cache-wide store blob."""
+    model = hub / f"models--{name.replace('/', '--')}"
+    (model / "blobs").mkdir(parents=True)
+    (model / "refs").mkdir(parents=True)
+    (model / "refs" / "main").write_text("rev")
+    (model / "blobs" / "etag").symlink_to(os.path.relpath(blob, model / "blobs"))
+    snapshot = model / "snapshots" / "rev"
+    snapshot.mkdir(parents=True)
+    (snapshot / "config.json").symlink_to("../../blobs/etag")
+    if age_days:
+        _age_tree(model, age_days)
+    return model
+
+
+class TestSharedStoreReclaim:
+    """Shared blobs live outside every model dir, so only keepers can protect
+    them. `prune` used to leave them behind while advising `hf cache prune`,
+    which reclaims a dead payload on a schedule of its own -- never here."""
+
+    def test_pruning_the_last_model_reclaims_its_store_blob(self, hub, capsys):
+        blob = _store_blob(hub)
+        _model_linking(hub, "org/old", blob, age_days=90)
+        assert main(["--cache-dir", str(hub), "prune", "--older-than", "30", "--yes"]) == 0
+        out = capsys.readouterr().out
+        assert not blob.exists()
+        assert "Freed 4 KB from 1 unreferenced shared blob(s)" in out
+        assert "hf cache prune" not in out
+
+    def test_store_blob_linked_by_a_kept_model_survives(self, hub, capsys):
+        blob = _store_blob(hub)
+        _model_linking(hub, "org/old", blob, age_days=90)
+        kept = _model_linking(hub, "org/keep", blob)
+        assert main(["--cache-dir", str(hub), "prune", "--older-than", "30", "--yes"]) == 0
+        out = capsys.readouterr().out
+        assert blob.exists()
+        assert kept.exists()
+        assert (kept / "snapshots" / "rev" / "config.json").exists()
+        assert "still linked by a kept model" in out
+
+    def test_store_blob_no_model_links_is_reported(self, hub, capsys):
+        blob = _store_blob(hub, age_days=90)
+        kept = _model_dir(hub, "org/keep", size=512)
+        assert main(["--cache-dir", str(hub), "prune", "--older-than", "30", "--dry-run"]) == 0
+        out = capsys.readouterr().out
+        assert "Nothing to prune." in out
+        assert "4 KB of shared Xet data is not referenced by any model" in out
+        assert blob.exists()
+        assert kept.exists()
+
+    def test_dry_run_lists_store_blob_without_deleting_it(self, hub, capsys):
+        blob = _store_blob(hub)
+        model = _model_linking(hub, "org/old", blob, age_days=90)
+        assert main(["--cache-dir", str(hub), "prune", "--older-than", "30", "--dry-run"]) == 0
+        out = capsys.readouterr().out
+        assert "shared blob no kept model references" in out
+        assert model.exists()
+        assert blob.exists()
+
+    def test_scan_names_unreferenced_store_data(self, hub, capsys):
+        blob = _store_blob(hub)
+        assert main(["--cache-dir", str(hub), "scan"]) == 0
+        out = capsys.readouterr().out
+        assert "Unreferenced: 4 KB in 1 shared blob(s) no model uses" in out
+        assert blob.exists()
+
+    def test_store_payload_identical_to_a_model_file_is_not_reclaimed(self, hub, capsys):
+        # A hardlinked store entry shares an inode with the model's own copy, so
+        # model data must never be mistaken for a dead blob.
+        kept = _model_dir(hub, "org/keep", size=512)
+        blob = hub / "blobs" / "ab" / ("a" * 64)
+        blob.parent.mkdir(parents=True)
+        os.link(kept / "model.safetensors", blob)
+        old = _model_dir(hub, "org/old", size=256, age_days=90)
+        assert main(["--cache-dir", str(hub), "prune", "--older-than", "30", "--dry-run"]) == 0
+        out = capsys.readouterr().out
+        assert "org/old" in out
+        assert "shared blob no kept model references" not in out
