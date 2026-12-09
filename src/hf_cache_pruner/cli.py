@@ -58,6 +58,27 @@ def _orphaned_blobs(
     return orphaned
 
 
+def _kept_store_size(cache_dir: Path, kept_payloads: dict) -> int:
+    """Count cache-wide store bytes that are still linked by kept models."""
+    store = cache_dir / "blobs"
+    if store.is_symlink() or not store.is_dir():
+        return 0
+    total = 0
+    seen: set[tuple[int, int]] = set()
+    for item in store.rglob("*"):
+        try:
+            if item.is_symlink() or not item.is_file():
+                continue
+            stat = item.stat()
+        except OSError:
+            continue
+        key = (stat.st_dev, stat.st_ino)
+        if key in kept_payloads and key not in seen:
+            total += kept_payloads[key]
+            seen.add(key)
+    return total
+
+
 def _reclaim_orphaned_blobs(due: list[SharedPayload]) -> int:
     """Delete unreferenced store payloads; return how many were removed."""
     deleted = 0
@@ -204,7 +225,7 @@ def main(argv: list[str] | None = None) -> int:
         if reclaimed:
             total = sum(blob.size_bytes for blob in orphaned)
             print(f"Freed {size_human(total)} from {reclaimed} unreferenced shared blob(s)")
-        remaining = sum(kept_payloads.values())
+        remaining = _kept_store_size(cache_dir, kept_payloads)
         if remaining > 0:
             print(f"{size_human(remaining)} of shared Xet data is still linked by a kept "
                   "model; run `hf cache prune` to reclaim it once it expires.")

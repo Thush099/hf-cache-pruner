@@ -146,6 +146,19 @@ class TestPrune:
         assert "Deleted: org/old" in out
         assert "Freed 3 MB" in out
 
+    def test_kept_local_model_is_not_reported_as_shared_xet_data(self, hub, capsys):
+        old = _model_dir(hub, "org/old", age_days=90)
+        kept = _model_dir(hub, "org/kept")
+
+        assert main(["--cache-dir", str(hub), "prune", "--older-than", "30",
+                     "--yes"]) == 0
+
+        out = capsys.readouterr().out
+        assert not old.exists()
+        assert kept.exists()
+        assert "still linked by a kept model" not in out
+        assert "hf cache prune" not in out
+
     def test_prompt_abort_keeps_models(self, hub, capsys, monkeypatch):
         d = _model_dir(hub, "org/old", age_days=90)
         monkeypatch.setattr("builtins.input", lambda _prompt: "n")
