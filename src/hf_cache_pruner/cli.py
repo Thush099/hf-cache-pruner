@@ -1,12 +1,14 @@
 """CLI for hf-cache-pruner."""
+
 from __future__ import annotations
 
 import argparse
-import json
+import logging
 import os
 import shutil
 import sys
 from pathlib import Path
+
 from .scanner import SharedPayload, default_cache_dir, scan_cache, size_human
 
 
@@ -51,9 +53,13 @@ def _orphaned_blobs(
             continue  # vanished or unreadable while scanning
         if (stat.st_dev, stat.st_ino) in referenced:
             continue
-        orphaned.append(SharedPayload(
-            size_bytes=stat.st_size, last_modified=stat.st_mtime, path=str(item),
-        ))
+        orphaned.append(
+            SharedPayload(
+                size_bytes=stat.st_size,
+                last_modified=stat.st_mtime,
+                path=str(item),
+            )
+        )
     orphaned.sort(key=lambda blob: blob.last_modified)
     return orphaned
 
@@ -95,13 +101,19 @@ def _reclaim_orphaned_blobs(due: list[SharedPayload]) -> int:
     return deleted
 
 
+logger = logging.getLogger("hf_cache_pruner")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="hf-cache-pruner",
         description="Scan and prune HuggingFace model cache — reclaim disk space.",
     )
-    parser.add_argument("--cache-dir", default=None,
-                        help="HuggingFace cache hub directory (default: $HF_HUB_CACHE, else $HF_HOME/hub, else ~/.cache/huggingface/hub)")
+    parser.add_argument(
+        "--cache-dir",
+        default=None,
+        help="HuggingFace cache hub directory (default: $HF_HUB_CACHE, else $HF_HOME/hub, else ~/.cache/huggingface/hub)",
+    )
     sub = parser.add_subparsers(dest="command")
 
     # scan
@@ -112,12 +124,16 @@ def main(argv: list[str] | None = None) -> int:
 
     # prune
     prune = sub.add_parser("prune", help="Delete models not accessed in N days")
-    prune.add_argument("--older-than", type=_non_negative_int, required=True,
-                       help="Delete models not accessed in N days")
-    prune.add_argument("--dry-run", action="store_true",
-                       help="Show what would be deleted without deleting")
-    prune.add_argument("--yes", action="store_true",
-                       help="Skip confirmation prompt")
+    prune.add_argument(
+        "--older-than",
+        type=_non_negative_int,
+        required=True,
+        help="Delete models not accessed in N days",
+    )
+    prune.add_argument(
+        "--dry-run", action="store_true", help="Show what would be deleted without deleting"
+    )
+    prune.add_argument("--yes", action="store_true", help="Skip confirmation prompt")
 
     # find
     find = sub.add_parser("find", help="Find a specific model in cache")
@@ -137,6 +153,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Files:    {stats.total_files}")
         if stats.total_models > 0:
             import datetime
+
             oldest = datetime.datetime.fromtimestamp(stats.oldest_access)
             newest = datetime.datetime.fromtimestamp(stats.newest_access)
             print(f"Accessed: {oldest.strftime('%Y-%m-%d')} → {newest.strftime('%Y-%m-%d')}")
@@ -146,7 +163,9 @@ def main(argv: list[str] | None = None) -> int:
         orphans = _orphaned_blobs(cache_dir, [e.path for e in stats.entries])
         if orphans:
             total = sum(blob.size_bytes for blob in orphans)
-            print(f"Unreferenced: {size_human(total)} in {len(orphans)} shared blob(s) no model uses")
+            print(
+                f"Unreferenced: {size_human(total)} in {len(orphans)} shared blob(s) no model uses"
+            )
 
     elif args.command == "list":
         if not stats.entries:
@@ -154,11 +173,13 @@ def main(argv: list[str] | None = None) -> int:
         else:
             for e in stats.entries:
                 import datetime
-                acc = datetime.datetime.fromtimestamp(e.last_accessed).strftime('%Y-%m-%d')
+
+                acc = datetime.datetime.fromtimestamp(e.last_accessed).strftime("%Y-%m-%d")
                 print(f"  {e.size_human:>8}  {acc}  {e.model_id}")
 
     elif args.command == "prune":
         import datetime
+
         cutoff = datetime.datetime.now().timestamp() - (args.older_than * 86400)
         to_delete = [e for e in stats.entries if e.last_accessed < cutoff]
         logical_total = sum(e.size_bytes for e in to_delete)
@@ -192,16 +213,24 @@ def main(argv: list[str] | None = None) -> int:
             print("Nothing to prune.")
             if orphaned:
                 total = sum(blob.size_bytes for blob in orphaned)
-                print(f"{size_human(total)} of shared Xet data is not referenced by any "
-                      "model; run `hf cache prune` to reclaim it.")
+                print(
+                    f"{size_human(total)} of shared Xet data is not referenced by any "
+                    "model; run `hf cache prune` to reclaim it."
+                )
             return 0
-        print(f"Found {len(to_delete)} model(s) not accessed in {args.older_than} days ({size_human(logical_total)})")
+        print(
+            f"Found {len(to_delete)} model(s) not accessed in {args.older_than} days ({size_human(logical_total)})"
+        )
         for e in to_delete:
             print(f"  {e.size_human:>8}  {e.model_id}")
         if shared_total > 0:
-            print(f"  ({size_human(shared_total)} is shared Xet data and is not freed by deleting a model directory)")
+            print(
+                f"  ({size_human(shared_total)} is shared Xet data and is not freed by deleting a model directory)"
+            )
         for blob in orphaned:
-            print(f"  {blob.size_human:>8}  (shared blob no kept model references: {Path(blob.path).name})")
+            print(
+                f"  {blob.size_human:>8}  (shared blob no kept model references: {Path(blob.path).name})"
+            )
         if args.dry_run:
             print("(dry run — nothing deleted)")
             return 0
@@ -227,8 +256,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Freed {size_human(total)} from {reclaimed} unreferenced shared blob(s)")
         remaining = _kept_store_size(cache_dir, kept_payloads)
         if remaining > 0:
-            print(f"{size_human(remaining)} of shared Xet data is still linked by a kept "
-                  "model; run `hf cache prune` to reclaim it once it expires.")
+            print(
+                f"{size_human(remaining)} of shared Xet data is still linked by a kept "
+                "model; run `hf cache prune` to reclaim it once it expires."
+            )
 
     elif args.command == "find":
         matches = [e for e in stats.entries if args.query.lower() in e.model_id.lower()]

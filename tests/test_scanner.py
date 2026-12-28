@@ -1,9 +1,12 @@
 """Tests for hf-cache-pruner scanner."""
+
 import os
 import time
-import pytest
 from pathlib import Path
-from hf_cache_pruner import scan_cache, default_cache_dir, CacheEntry, CacheStats
+
+import pytest
+
+from hf_cache_pruner import CacheEntry, CacheStats, default_cache_dir, scan_cache
 
 
 def _make_model_dir(hub: Path, name: str, size: int = 1000) -> Path:
@@ -89,13 +92,25 @@ class TestScanCache:
 
 class TestCacheEntry:
     def test_size_human_gb(self):
-        e = CacheEntry(model_id="test", path="/tmp", size_bytes=5 * 1024**3,
-                       file_count=1, last_accessed=0, last_modified=0)
+        e = CacheEntry(
+            model_id="test",
+            path="/tmp",
+            size_bytes=5 * 1024**3,
+            file_count=1,
+            last_accessed=0,
+            last_modified=0,
+        )
         assert "GB" in e.size_human
 
     def test_size_human_kb(self):
-        e = CacheEntry(model_id="test", path="/tmp", size_bytes=5000,
-                       file_count=1, last_accessed=0, last_modified=0)
+        e = CacheEntry(
+            model_id="test",
+            path="/tmp",
+            size_bytes=5000,
+            file_count=1,
+            last_accessed=0,
+            last_modified=0,
+        )
         assert "KB" in e.size_human
 
 
@@ -266,6 +281,7 @@ class TestEmptyModelDirs:
 
     def test_empty_dir_is_not_reported_as_1970(self, tmp_path):
         import datetime
+
         hub = tmp_path / "hub"
         hub.mkdir()
         (hub / "models--org--broken").mkdir()
@@ -275,15 +291,18 @@ class TestEmptyModelDirs:
 
 class TestSizeHuman:
     def test_small_total_is_not_rounded_to_zero_kb(self):
-        stats = CacheStats(total_models=1, total_size_bytes=512, total_files=1,
-                           oldest_access=0, newest_access=0)
+        stats = CacheStats(
+            total_models=1, total_size_bytes=512, total_files=1, oldest_access=0, newest_access=0
+        )
         assert stats.total_size_human == "512 B"
 
     def test_total_size_human_scales(self):
         def render(n):
-            return CacheStats(total_models=1, total_size_bytes=n, total_files=1,
-                              oldest_access=0, newest_access=0).total_size_human
+            return CacheStats(
+                total_models=1, total_size_bytes=n, total_files=1, oldest_access=0, newest_access=0
+            ).total_size_human
+
         assert render(0) == "0 B"
         assert render(2048) == "2 KB"
-        assert render(5 * 1024 ** 2) == "5 MB"
-        assert render(int(2.5 * 1024 ** 3)) == "2.5 GB"
+        assert render(5 * 1024**2) == "5 MB"
+        assert render(int(2.5 * 1024**3)) == "2.5 GB"

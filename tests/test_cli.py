@@ -1,4 +1,5 @@
 """Tests for the hf-cache-pruner CLI (scan/list/prune/find)."""
+
 import os
 import time
 from pathlib import Path
@@ -75,7 +76,9 @@ class TestScanAndList:
 
 
 class TestPrune:
-    def test_unreferenced_shared_payload_is_reclaimed_and_not_claimed_as_freed(self, hub, capsys, monkeypatch):
+    def test_unreferenced_shared_payload_is_reclaimed_and_not_claimed_as_freed(
+        self, hub, capsys, monkeypatch
+    ):
         store = hub / "blobs" / "ab" / ("a" * 64)
         store.parent.mkdir(parents=True)
         store.write_bytes(b"x" * 4000)
@@ -87,12 +90,21 @@ class TestPrune:
         (model / "snapshots" / "rev").mkdir(parents=True)
         (model / "snapshots" / "rev" / "config.json").symlink_to("../../blobs/etag")
         entry = CacheEntry(
-            model_id="org/old", path=str(model), size_bytes=4003, file_count=3,
-            last_accessed=0, last_modified=0, local_size_bytes=3,
+            model_id="org/old",
+            path=str(model),
+            size_bytes=4003,
+            file_count=3,
+            last_accessed=0,
+            last_modified=0,
+            local_size_bytes=3,
         )
         stats = CacheStats(
-            total_models=1, total_size_bytes=4003, total_files=3,
-            oldest_access=0, newest_access=0, entries=[entry],
+            total_models=1,
+            total_size_bytes=4003,
+            total_files=3,
+            oldest_access=0,
+            newest_access=0,
+            entries=[entry],
         )
         monkeypatch.setattr("hf_cache_pruner.cli.scan_cache", lambda _: stats)
 
@@ -115,8 +127,7 @@ class TestPrune:
         _shared_model(hub, "org/a", store, age_days=90)
         _shared_model(hub, "org/b", store, age_days=80)
 
-        assert main(["--cache-dir", str(hub), "prune", "--older-than", "30",
-                     "--dry-run"]) == 0
+        assert main(["--cache-dir", str(hub), "prune", "--older-than", "30", "--dry-run"]) == 0
         out = capsys.readouterr().out
         assert "Found 2 model(s)" in out
         assert "4 KB is shared Xet data" in out
@@ -130,8 +141,7 @@ class TestPrune:
 
     def test_dry_run_lists_but_does_not_delete(self, hub, capsys):
         d = _model_dir(hub, "org/old", age_days=90)
-        assert main(["--cache-dir", str(hub), "prune", "--older-than", "30",
-                     "--dry-run"]) == 0
+        assert main(["--cache-dir", str(hub), "prune", "--older-than", "30", "--dry-run"]) == 0
         out = capsys.readouterr().out
         assert "Found 1 model(s)" in out
         assert "dry run" in out
@@ -139,8 +149,7 @@ class TestPrune:
 
     def test_yes_deletes_and_reports_freed_in_human_units(self, hub, capsys):
         d = _model_dir(hub, "org/old", age_days=90, size=3 * 1024 * 1024)
-        assert main(["--cache-dir", str(hub), "prune", "--older-than", "30",
-                     "--yes"]) == 0
+        assert main(["--cache-dir", str(hub), "prune", "--older-than", "30", "--yes"]) == 0
         out = capsys.readouterr().out
         assert not d.exists()
         assert "Deleted: org/old" in out
@@ -150,8 +159,7 @@ class TestPrune:
         old = _model_dir(hub, "org/old", age_days=90)
         kept = _model_dir(hub, "org/kept")
 
-        assert main(["--cache-dir", str(hub), "prune", "--older-than", "30",
-                     "--yes"]) == 0
+        assert main(["--cache-dir", str(hub), "prune", "--older-than", "30", "--yes"]) == 0
 
         out = capsys.readouterr().out
         assert not old.exists()
@@ -198,8 +206,7 @@ class TestPrune:
         d.mkdir()
         stamp = time.time() - 90 * 86400
         os.utime(d, (stamp, stamp))  # age the directory itself, not a file
-        assert main(["--cache-dir", str(hub), "prune", "--older-than", "30",
-                     "--dry-run"]) == 0
+        assert main(["--cache-dir", str(hub), "prune", "--older-than", "30", "--dry-run"]) == 0
         out = capsys.readouterr().out
         assert "Found 1 model(s)" in out
         assert "org/empty" in out
@@ -213,8 +220,7 @@ class TestPrune:
         link = hub / "models--org--linked"
         link.symlink_to(external, target_is_directory=True)
 
-        assert main(["--cache-dir", str(hub), "prune", "--older-than", "0",
-                     "--yes"]) == 0
+        assert main(["--cache-dir", str(hub), "prune", "--older-than", "0", "--yes"]) == 0
         assert "Nothing to prune." in capsys.readouterr().out
         assert link.is_symlink()
         assert payload.exists()
@@ -284,7 +290,7 @@ class TestSharedStoreReclaim:
         assert "hf cache prune" not in out
 
     def test_store_blob_linked_by_a_kept_model_survives(self, hub, capsys):
-        blob = _store_blob(hub, age_days=90)   # last read long ago ...
+        blob = _store_blob(hub, age_days=90)  # last read long ago ...
         _model_linking(hub, "org/old", blob, age_days=90)
         kept = _model_linking(hub, "org/keep", blob)
         assert main(["--cache-dir", str(hub), "prune", "--older-than", "30", "--yes"]) == 0
@@ -327,7 +333,7 @@ class TestSharedStoreReclaim:
         blob = hub / "blobs" / "ab" / ("a" * 64)
         blob.parent.mkdir(parents=True)
         os.link(kept / "model.safetensors", blob)
-        old = _model_dir(hub, "org/old", size=256, age_days=90)
+        _model_dir(hub, "org/old", size=256, age_days=90)
         assert main(["--cache-dir", str(hub), "prune", "--older-than", "30", "--dry-run"]) == 0
         out = capsys.readouterr().out
         assert "org/old" in out

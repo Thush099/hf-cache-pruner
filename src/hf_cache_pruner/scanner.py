@@ -1,4 +1,5 @@
 """Core cache scanning logic."""
+
 from __future__ import annotations
 
 import os
@@ -9,10 +10,10 @@ from stat import S_ISREG
 
 def size_human(num_bytes: int) -> str:
     """Render a byte count compactly (B/KB/MB/GB)."""
-    if num_bytes >= 1024 ** 3:
-        return f"{num_bytes / 1024 ** 3:.1f} GB"
-    if num_bytes >= 1024 ** 2:
-        return f"{num_bytes / 1024 ** 2:.0f} MB"
+    if num_bytes >= 1024**3:
+        return f"{num_bytes / 1024**3:.1f} GB"
+    if num_bytes >= 1024**2:
+        return f"{num_bytes / 1024**2:.0f} MB"
     if num_bytes >= 1024:
         return f"{num_bytes / 1024:.0f} KB"
     return f"{num_bytes} B"
@@ -21,6 +22,7 @@ def size_human(num_bytes: int) -> str:
 @dataclass
 class CacheEntry:
     """One model in the HuggingFace cache."""
+
     model_id: str
     path: str
     size_bytes: int
@@ -48,6 +50,7 @@ class SharedPayload:
     Shared Xet blobs live outside `models--*`, so no model entry ages them and
     `prune --older-than` never selects them; the CLI reports these instead.
     """
+
     size_bytes: int
     last_modified: float
     path: str
@@ -164,34 +167,38 @@ def scan_cache(cache_dir: str | Path | None = None) -> CacheStats:
     cache_dir = Path(cache_dir) if cache_dir is not None else default_cache_dir()
 
     if not cache_dir.exists():
-        return CacheStats(total_models=0, total_size_bytes=0, total_files=0,
-                         oldest_access=0, newest_access=0, entries=[])
+        return CacheStats(
+            total_models=0,
+            total_size_bytes=0,
+            total_files=0,
+            oldest_access=0,
+            newest_access=0,
+            entries=[],
+        )
 
     entries = []
     physical: dict[tuple[int, int], int] = {}
     for item in sorted(cache_dir.iterdir()):
         # Never follow a symlinked model directory: it may point outside the
         # cache, and shutil.rmtree() refuses to delete symlinks anyway.
-        if (
-            item.is_symlink()
-            or not item.is_dir()
-            or not item.name.startswith("models--")
-        ):
+        if item.is_symlink() or not item.is_dir() or not item.name.startswith("models--"):
             continue
         model_id = item.name.removeprefix("models--").replace("--", "/", 1)
         scan = _scan_model_dir(item)
         physical.update(scan.payload_sizes)
-        entries.append(CacheEntry(
-            model_id=model_id,
-            path=str(item),
-            size_bytes=scan.size_bytes,
-            file_count=scan.file_count,
-            last_accessed=scan.last_accessed,
-            last_modified=scan.last_modified,
-            files=scan.files,
-            local_size_bytes=scan.local_size_bytes,
-            payload_sizes=scan.payload_sizes,
-        ))
+        entries.append(
+            CacheEntry(
+                model_id=model_id,
+                path=str(item),
+                size_bytes=scan.size_bytes,
+                file_count=scan.file_count,
+                last_accessed=scan.last_accessed,
+                last_modified=scan.last_modified,
+                files=scan.files,
+                local_size_bytes=scan.local_size_bytes,
+                payload_sizes=scan.payload_sizes,
+            )
+        )
 
     entries.sort(key=lambda e: e.size_bytes, reverse=True)
     # Cache-wide size is physical: shared Xet payloads count once, not once per
